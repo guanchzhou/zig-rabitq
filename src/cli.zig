@@ -36,9 +36,12 @@ fn flatten(arena: std.mem.Allocator, rows: []const []const f32, what: []const u8
     if (rows.len == 0) fail("{s} needs at least one row", .{what});
     const d = rows[0].len;
     if (d == 0) fail("{s} rows must not be empty", .{what});
-    const data = try arena.alloc(f32, rows.len * d);
     for (rows, 0..) |r, i| {
         if (r.len != d) fail("{s} row {d} has {d} values, expected {d}", .{ what, i, r.len, d });
+    }
+    const total = std.math.mul(usize, rows.len, d) catch fail("{s} is too large", .{what});
+    const data = try arena.alloc(f32, total);
+    for (rows, 0..) |r, i| {
         @memcpy(data[i * d ..][0..d], r);
     }
     return .{ .data = data, .d = d };
@@ -108,16 +111,20 @@ pub fn main(init: std.process.Init) !void {
     if (qs.d != m.d) fail("queries have {d} values, data has {d}", .{ qs.d, m.d });
     if (in.k == 0) fail("k must be at least 1", .{});
     const ix = index.buildBits(arena, m.data, m.d, seedOf(in.seed), null, in.bits) catch |e| fail("{s}", .{@errorName(e)});
+    var q_arena: std.heap.ArenaAllocator = .init(init.gpa);
+    defer q_arena.deinit();
     const results = try arena.alloc([]u32, in.queries.len);
     const depth = @max(in.k, in.rerank);
     for (results, 0..) |*res, qi| {
+        _ = q_arena.reset(.retain_capacity);
+        const scratch = q_arena.allocator();
         const qv = qs.data[qi * m.d ..][0..m.d];
-        const q = index.prepare(arena, ix, qv, in.bq, qi) catch |e| fail("{s}", .{@errorName(e)});
-        const cand = try arena.alloc(u32, @min(depth, ix.n));
-        const got = try index.search(arena, ix, q, cand);
+        const q = index.prepare(scratch, ix, qv, in.bq, qi) catch |e| fail("{s}", .{@errorName(e)});
+        const cand = try scratch.alloc(u32, @min(depth, ix.n));
+        const got = index.search(scratch, ix, q, cand) catch |e| fail("{s}", .{@errorName(e)});
         if (in.rerank > 0) {
             const Item = struct { i: u32, d: f64 };
-            const items = try arena.alloc(Item, got);
+            const items = try scratch.alloc(Item, got);
             for (items, cand[0..got]) |*it, i| {
                 var s: f64 = 0;
                 for (m.data[@as(usize, i) * m.d ..][0..m.d], qv) |a, b| s += (@as(f64, a) - b) * (@as(f64, a) - b);
@@ -130,7 +137,9 @@ pub fn main(init: std.process.Init) !void {
             }.f);
             for (cand[0..got], items) |*c, it| c.* = it.i;
         }
-        res.* = cand[0..@min(in.k, got)];
+        const top = try arena.alloc(u32, @min(in.k, got));
+        @memcpy(top, cand[0..top.len]);
+        res.* = top;
     }
     try emit(out, .{ .results = results });
 }

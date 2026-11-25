@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.3 - 2026-11-25
+
+- Validate finite centroids, `padded >= 2`, `eps0 >= 0`, `dots > 0`, and `gnorms > 0`, and run input validation in `search` even when `k == 0`.
+- Guard `ExScratch` for `padded <= maxInt(u32)` and subnormal coordinates, and mask unused tail bits in the final code word when `bq > 0`.
+- Validate ragged rows before allocation in the CLI and reuse a per-query scratch arena.
+- Precompute `Query.sum_y` and 1-bit `Index.sums`, defer `ip` and `bound` calculations to the final top-`k` hits, and use a stack buffer for `k <= 64` in `search`.
+
 ## 0.2.2 - 2026-10-25
 
 - Fix a leak in `buildBits` when the second extended-code scratch allocation fails.
